@@ -5,14 +5,11 @@ import os
 import sys
 from typing import Any
 
-from colorama import Back, Fore, Style, init
+from colorama import AnsiToWin32, Back, Fore, Style
 from jsonschema import validate
 from jsonschema.exceptions import ValidationError
 
 from checkenv.exceptions import CheckEnvException
-
-init()
-
 
 _DEFAULT_NOT_PROVIDED = object()
 EnvDefault = str | int | float | bool
@@ -121,26 +118,20 @@ class EnvCheckResults:
 
         This is the classic visual from the npm checkenv module.
         """
-        header_color = None
+        stream = AnsiToWin32(sys.stdout).stream
         if self._section == self.MISSING:
             header_color = self._COLORS_HEADER_MANDATORY
         else:
             header_color = self._COLORS_HEADER_OPTIONAL
 
-        print(header_color)
-        print(self.header, end="")
-        print(self._COLORS_RESET)
+        print(f"{header_color}\n{self.header}{self._COLORS_RESET}", file=stream)
         for row in self.rows:
-            print(self._COLORS_ENV_NAME_TEXT, end="")
-            print(row.name, end="")
-            print(self._COLORS_RESET, end="")
+            line = f"{self._COLORS_ENV_NAME_TEXT}{row.name}{self._COLORS_RESET}"
             if row.default is not None:
-                print(self._COLORS_DEFAULT_TEXT, end="")
-                print(f" (default={row.default})", end="")
-                print(self._COLORS_RESET, end="")
+                line += f"{self._COLORS_DEFAULT_TEXT} (default={row.default}){self._COLORS_RESET}"
             if row.description:
-                print(f" {row.description}", end="")
-            print(self._COLORS_RESET)
+                line += f" {row.description}"
+            print(line, file=stream)
 
 
 class CheckEnv:
@@ -190,10 +181,12 @@ class CheckEnv:
     def load_spec_file(self) -> None:
         """Loads the env var spec file, verifies it adheres to JSON schema
 
-        Raises jsonschema.exceptions.ValidationError if input env.json file is malformed.
+        Raises json.JSONDecodeError for malformed JSON or UnicodeDecodeError for invalid UTF-8.
+        Raises jsonschema.exceptions.ValidationError if the spec does not match the schema.
         Raises FileNotFoundError if the spec file cannot be found.
         """
         self._reset()
+        self._spec = None
         with open(self._env_filename, encoding="utf-8") as jsonfile:
             jdata = json.load(jsonfile)
             validate(jdata, self._schema)
@@ -228,8 +221,7 @@ class CheckEnv:
 
         Determines the mandatory and optional environment variables.
 
-        Applies any default values (if supplied, and if the the environment variable
-        isn't already set.
+        Applies defaults only to unset variables and replaces the previous results.
         """
         # _self.spec is a dictionary with each key representing an env to check
         # 'key' is the environment variable name
@@ -237,6 +229,7 @@ class CheckEnv:
         if self._spec is None:
             raise RuntimeError("Cannot apply checkenv spec before loading a spec file")
 
+        self._reset()
         for key, value in self._spec.items():
             if isinstance(value, bool):
                 self._check_and_set(key, value)
@@ -272,6 +265,8 @@ class CheckEnv:
         """
         if len(env_var_names) == 0:
             return
+        if self._spec is None:
+            raise RuntimeError("Cannot print checkenv results before loading a spec file")
         results = EnvCheckResults(env_var_names, self._spec, section)
         results.print_console_color()
 
@@ -303,7 +298,6 @@ def check(
     :param no_output: Do not write anything to stdout
     :type no_output: bool, optional
     """
-    # handle two exception cases above
     try:
         env = CheckEnv(env_filename=filename)
         env.load_spec_file()
@@ -315,6 +309,9 @@ def check(
             if raise_exception:
                 raise CheckEnvException(env.missing, env.optional)
             _handle_exit(raise_exc=raise_exception)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        _handle_print(no_out=no_output, msg=f'Invalid JSON in "{filename}": {error}')
+        _handle_exit(raise_exc=raise_exception, exc=error)
     except ValidationError as validation_error:
         _handle_print(no_out=no_output, msg=validation_error.message)
         _handle_exit(raise_exc=raise_exception, exc=validation_error)

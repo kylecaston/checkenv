@@ -19,24 +19,23 @@ This module lets you define all the environmental variables your application rel
 Inspired from the popular npm package, [checkenv](https://www.npmjs.com/package/checkenv).
 
 ## Project Status
-`checkenv` is actively maintained again. Version 2.0.0 is a modern maintenance release that keeps the library intentionally small while refreshing the project around supported Python versions, current packaging standards, CI, and dependency security hygiene.
-
-The current maintained line is `checkenv` 2.x, which supports Python 3.11 and newer and is tested in CircleCI across Python 3.11, 3.12, 3.13, and 3.14. Legacy `checkenv` 1.x releases remain available on PyPI for projects that still need Python 2.7 or other end-of-life Python versions; pin `checkenv<2` if you are in that situation.
+`checkenv` 2.x requires Python 3.11 or newer. CircleCI tests Python 3.11 through 3.15. Legacy 1.x releases remain available on PyPI for older interpreters.
 
 Maintenance now includes Ruff linting and formatting checks, package build validation, Twine validation before publish, Snyk dependency scanning, Dependabot updates, and automated PyPI publishing from tagged CircleCI builds.
 
 ## Usage
-First, define a JSON file called `env.json` in your project root (see below for the specific structure). Next, install the library using `pip` connected to the [PyPI](https://pypi.org/) index:
+Create an [`env.json` file](#configuration) in the directory where you start your application. Install the library from [PyPI](https://pypi.org/project/checkenv/).
 ```bash
 pip install checkenv
 ```
 
 For the maintained 2.x line, use Python 3.11 or newer. If you need Python 2.7 or older Python 3 releases, pin to `checkenv<2`.
 
-Then, add the following line to the top of your project's entry file:
+Call `check()` when your application starts.
 
 ```python
 from checkenv import check
+
 check()
 ```
 
@@ -44,24 +43,27 @@ By default, `checkenv` will print a pretty error message and call `sys.exit()` i
 
 ![Screenshot](https://raw.githubusercontent.com/kylecaston/checkenv/main/docs/usage.png)
 
-You can specify a filename other than `env.json` by setting the optional parameter `filename`.  The library will attempt to load this file from the root path of your project.  You can also specify an absolute file path.
+Pass `filename` to use a different file. Relative paths resolve from the current working directory. Absolute paths also work.
 
-If you would like to handle errors yourself, `check` takes an optional `raise_exception` argument which causes it to raise exceptions instead of exiting the process.  
+Set `raise_exception=True` to handle errors in your application. Use `no_output=True` to suppress checkenv's console output.
 
 ```python
 from checkenv import check
+from checkenv.exceptions import CheckEnvException
+
 try:
-  check(raise_exception=True)
-except Exception as e:
-  # do something with the error 'e' because the process will not exit
+    check(raise_exception=True, no_output=True)
+except CheckEnvException as error:
+    print("Missing variables", ", ".join(error.missing))
 ```
 
-An exception can be one of three classes of Exceptions:
-* `checkenv.exceptions.CheckEnvException` - thrown if any mandatory environment variables are missing; contains `missing` and `optional` properties that contain a list of environment variable names
-* `jsonschema.exceptions import ValidationError` - thrown if the input JSON files is invalid
-* `OSError` - thrown if the input JSON file cannot be found
+With `raise_exception=True`, the exception depends on what went wrong.
 
-You can also silence any output to `stdout` by setting the optional parameter `no_output=True`.  It is recommended to use this in conjunction with `raise_exception=True` and handling the error yourself; otherwise, your application can fail silently because you do not realize that something is wrong with your environment variables.
+* `checkenv.exceptions.CheckEnvException` lists unset variables in `missing` and `optional` when required variables are missing.
+* `json.JSONDecodeError` indicates malformed JSON.
+* `UnicodeDecodeError` indicates invalid UTF-8.
+* `jsonschema.exceptions.ValidationError` means the JSON does not match the configuration schema.
+* `OSError` means the file could not be opened or read.
 
 ## Configuration
 Your JSON file should define the environmental variables as keys, and either a boolean (required) as the value, or a configuration object with any of the options below.
@@ -90,6 +92,13 @@ Your JSON file should define the environmental variables as keys, and either a b
 * `default` - Defines the default value to use if variable is unset. Implicitly sets `required` to `false` regardless of any specified value.
 
 ## Change Log
+### 2.0.1
+* Added Python 3.15 to the test matrix while retaining Python 3.11 support.
+* Made malformed JSON and invalid UTF-8 respect the error handling and output options.
+* Fixed stale results when reusing a checker or reloading a configuration file.
+* Kept console colors local to checkenv so importing it leaves application streams unchanged.
+* Included test fixtures in the source distribution and updated build and development dependencies.
+
 ### 2.0.0 - Modern Python Maintenance Release
 `checkenv` is back under active maintenance. This release keeps the public API small and familiar, but refreshes the project for the current Python ecosystem and tightens a few behaviors that were surprising in older releases.
 
