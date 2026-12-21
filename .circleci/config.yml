@@ -1,15 +1,12 @@
 version: 2.1
 
-executors:
-  python:
+jobs:
+  build-and-test:
     parameters:
       version:
         type: string
     docker:
       - image: cimg/python:<< parameters.version >>
-
-commands:
-  checkout-public-repo:
     steps:
       - run:
           name: Checkout code
@@ -19,17 +16,6 @@ commands:
             git remote add origin https://github.com/kylecaston/checkenv.git
             git fetch --depth=1 origin "$CIRCLE_SHA1"
             git checkout --detach "$CIRCLE_SHA1"
-
-jobs:
-  build-and-test:
-    parameters:
-      version:
-        type: string
-    executor:
-      name: python
-      version: << parameters.version >>
-    steps:
-      - checkout-public-repo
       - run:
           name: Install dependencies
           command: |
@@ -72,12 +58,8 @@ jobs:
           path: dist
 
   publish-to-pypi:
-    parameters:
-      version:
-        type: string
-    executor:
-      name: python
-      version: << parameters.version >>
+    docker:
+      - image: cimg/python:3.13
     environment:
       TWINE_USERNAME: __token__
       TWINE_NON_INTERACTIVE: "1"
@@ -105,7 +87,6 @@ workflows:
               only: /.*/
       - publish-to-pypi:
           context: checkenv
-          version: "3.13"
           requires:
             - build-and-test
           filters:
