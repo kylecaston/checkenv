@@ -12,61 +12,51 @@
 [![Typing: typed](https://img.shields.io/badge/typing-typed-2f80ed?style=flat-square)](https://typing.python.org/en/latest/spec/distributing.html)
 [![Maintenance](https://img.shields.io/badge/maintenance-active-brightgreen?style=flat-square)](https://github.com/kylecaston/checkenv)
 
-A modern best-practice is to [store your application's configuration in environmental variables](http://12factor.net/config).  This allows you to keep all config data outside of your repository, and store it in a standard, system-agnostic location.  Modern build/deploy/development tools make it easier to manage these variables per-host, but they're still often undocumented, and can lead to bugs when missing.
+`checkenv` checks your application's [environment variables](https://12factor.net/config) at startup, applies defaults, and reports what's missing. Inspired by the [npm package](https://www.npmjs.com/package/checkenv).
 
-This module lets you define all the environmental variables your application relies on in an `env.json` file.  It then provides a method to check for these variables at application launch, and print a help screen if any are missing.
-
-Inspired from the popular npm package, [checkenv](https://www.npmjs.com/package/checkenv).
-
-## Project Status
-`checkenv` is actively maintained again. Version 2.0.0 is a modern maintenance release that keeps the library intentionally small while refreshing the project around supported Python versions, current packaging standards, CI, and dependency security hygiene.
-
-The current maintained line is `checkenv` 2.x, which supports Python 3.11 and newer and is tested in CircleCI across Python 3.11, 3.12, 3.13, and 3.14. Legacy `checkenv` 1.x releases remain available on PyPI for projects that still need Python 2.7 or other end-of-life Python versions; pin `checkenv<2` if you are in that situation.
-
-Maintenance now includes Ruff linting and formatting checks, package build validation, Twine validation before publish, Snyk dependency scanning, Dependabot updates, and automated PyPI publishing from tagged CircleCI builds.
+`checkenv` 2.x requires Python 3.11 or newer. For older interpreters, pin `checkenv<2`. CircleCI tests Python 3.11 through 3.15 and publishes `vX.Y.Z` tags to PyPI after all tests pass.
 
 ## Usage
-First, define a JSON file called `env.json` in your project root (see below for the specific structure). Next, install the library using `pip` connected to the [PyPI](https://pypi.org/) index:
+
 ```bash
 pip install checkenv
 ```
 
-For the maintained 2.x line, use Python 3.11 or newer. If you need Python 2.7 or older Python 3 releases, pin to `checkenv<2`.
-
-Then, add the following line to the top of your project's entry file:
+Create [`env.json`](#configuration) in your working directory and call `check()` at startup.
 
 ```python
 from checkenv import check
+
 check()
 ```
 
-By default, `checkenv` will print a pretty error message and call `sys.exit()` if any required variables are missing. It will also print an error message if optional variables are missing, but will not exit the process.
+By default, `check()` prints an error and exits with status 1 if the configuration is unreadable or invalid, or if required variables are missing. Missing optional variables are reported without stopping the application.
 
 ![Screenshot](https://raw.githubusercontent.com/kylecaston/checkenv/main/docs/usage.png)
 
-You can specify a filename other than `env.json` by setting the optional parameter `filename`.  The library will attempt to load this file from the root path of your project.  You can also specify an absolute file path.
-
-If you would like to handle errors yourself, `check` takes an optional `raise_exception` argument which causes it to raise exceptions instead of exiting the process.  
+Pass `filename` to use a different path, `raise_exception=True` to handle errors yourself, or `no_output=True` to silence console output.
 
 ```python
 from checkenv import check
+from checkenv.exceptions import CheckEnvException
+
 try:
-  check(raise_exception=True)
-except Exception as e:
-  # do something with the error 'e' because the process will not exit
+    check(raise_exception=True, no_output=True)
+except CheckEnvException as error:
+    print(error)
 ```
 
-An exception can be one of three classes of Exceptions:
-* `checkenv.exceptions.CheckEnvException` - thrown if any mandatory environment variables are missing; contains `missing` and `optional` properties that contain a list of environment variable names
-* `jsonschema.exceptions import ValidationError` - thrown if the input JSON files is invalid
-* `OSError` - thrown if the input JSON file cannot be found
+### Exceptions
 
-You can also silence any output to `stdout` by setting the optional parameter `no_output=True`.  It is recommended to use this in conjunction with `raise_exception=True` and handling the error yourself; otherwise, your application can fail silently because you do not realize that something is wrong with your environment variables.
+* `checkenv.exceptions.CheckEnvException` lists unset variables in `missing` and `optional` when required variables are missing.
+* `json.JSONDecodeError` indicates malformed JSON.
+* `UnicodeDecodeError` indicates invalid UTF-8.
+* `jsonschema.exceptions.ValidationError` means the JSON does not match the configuration schema.
+* `OSError` means the file could not be opened or read.
 
 ## Configuration
-Your JSON file should define the environmental variables as keys, and either a boolean (required) as the value, or a configuration object with any of the options below.
+Set each variable to `true` (required), `false` (optional), or an object with the properties below. An empty environment variable counts as set.
 
-### JSON
 ```json
 {
   "ENVIRONMENT": {
@@ -84,12 +74,18 @@ Your JSON file should define the environmental variables as keys, and either a b
 }
 ```
 
-### Object Properties
-* `required` - Defines whether or not this variable is required. By default, all variables are required, so you must explicitly set them to optional by setting this to `false`.
-* `description` - Describes the variable and how it should be used. Useful for new developers setting up the project, and is printed in the error output if present.
-* `default` - Defines the default value to use if variable is unset. Implicitly sets `required` to `false` regardless of any specified value.
+* `required` defaults to `true`.
+* `description` appears in the output when the variable is missing.
+* `default` supplies a string, number, or boolean for an unset variable, even when `required` is `true`. Values are stored as strings.
 
 ## Change Log
+### 2.0.1
+* Added Python 3.15 to the test matrix while retaining Python 3.11 support.
+* Made malformed JSON and invalid UTF-8 respect the error handling and output options.
+* Fixed stale results when reusing a checker or reloading a configuration file.
+* Kept console colors local to checkenv so importing it leaves application streams unchanged.
+* Included test fixtures in the source distribution and updated build and development dependencies.
+
 ### 2.0.0 - Modern Python Maintenance Release
 `checkenv` is back under active maintenance. This release keeps the public API small and familiar, but refreshes the project for the current Python ecosystem and tightens a few behaviors that were surprising in older releases.
 

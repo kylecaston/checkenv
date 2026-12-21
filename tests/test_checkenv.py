@@ -1,5 +1,8 @@
 import json
 import os
+import subprocess
+import sys
+from unittest.mock import patch
 
 import pytest
 from jsonschema.exceptions import ValidationError
@@ -11,21 +14,41 @@ dir_path = os.path.dirname(os.path.realpath(__file__))
 
 
 @pytest.fixture
-def init_env(monkeypatch):
-    # list any environment variables that are set in any test
-    monkeypatch.delenv("OPTIONAL_1", raising=False)
-    monkeypatch.delenv("OPTIONAL_2", raising=False)
-    monkeypatch.delenv("VALUE1_NOT_SET", raising=False)
-    monkeypatch.delenv("VALUE2_NOT_SET_WITH_DEFAULT", raising=False)
-    monkeypatch.delenv("VALUE3_NOT_SET_NOT_REQUIRED", raising=False)
-    monkeypatch.delenv("VALUE_1", raising=False)
-    monkeypatch.delenv("VALUE_2", raising=False)
-    monkeypatch.delenv("VALUE_3", raising=False)
-    monkeypatch.delenv("VALUE_4", raising=False)
-    monkeypatch.delenv("VALUE_5", raising=False)
-    monkeypatch.delenv("VALUE_EMPTY", raising=False)
-    monkeypatch.delenv("VALUE_FALSE_DEFAULT", raising=False)
-    monkeypatch.delenv("VALUE_ZERO_DEFAULT", raising=False)
+def init_env(monkeypatch, tmp_path):
+    # Isolate the default env.json path and restore defaults written by checkenv.
+    monkeypatch.chdir(tmp_path)
+    with patch.dict(os.environ, clear=True):
+        yield
+
+
+def test_import_preserves_standard_streams():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; out, err = sys.stdout, sys.stderr; import checkenv; "
+            "assert sys.stdout is out and sys.stderr is err",
+        ],
+        capture_output=True,
+        check=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("contents", "error"),
+    [(b'{"PORT":}', json.JSONDecodeError), (b"\xff", UnicodeDecodeError)],
+)
+def test_invalid_json_file(tmp_path, capsys, contents, error):
+    config = tmp_path / "env.json"
+    config.write_bytes(contents)
+    with pytest.raises(SystemExit) as exc:
+        check(str(config))
+    assert exc.value.code == 1
+    assert "env.json" in capsys.readouterr().out
+
+    with pytest.raises(error):
+        check(str(config), raise_exception=True, no_output=True)
+    assert capsys.readouterr() == ("", "")
 
 
 def test_main_import_different_filename_doesnt_exist_sys_exit(init_env):
@@ -79,8 +102,11 @@ def test_main_import_invalid_json_raise_exception_with_output(init_env, capsys):
     assert captured.err == ""  # nothing gets sent to stderr
 
 
-def test_main_import_valid_json_checkenv_succeeds_and_continues(init_env):
+def test_optional_variables_print_plain_text_when_redirected(init_env, capsys):
     check(filename=os.path.join(dir_path, "fixtures/valid_no_mandatory.json"))
+    output = capsys.readouterr().out
+    assert "OPTIONAL_1" in output
+    assert "\x1b[" not in output
 
 
 def test_main_import_valid_json_checkenv_fails_and_exits(init_env):
@@ -93,17 +119,8 @@ def test_main_import_valid_json_checkenv_fails_and_exits(init_env):
 def test_main_import_raise_exception_on_error(init_env):
     with pytest.raises(CheckEnvException) as exc:
         check(filename=os.path.join(dir_path, "fixtures/valid2.json"), raise_exception=True)
-    assert exc.type is CheckEnvException
-
-
-def test_main_import_raise_exception_on_error_details(init_env):
-    try:
-        check(filename=os.path.join(dir_path, "fixtures/valid2.json"), raise_exception=True)
-    except CheckEnvException as cee:
-        assert cee.missing == ["VALUE1_NOT_SET"]
-        assert set(cee.optional) == set(
-            ["VALUE3_NOT_SET_NOT_REQUIRED", "VALUE2_NOT_SET_WITH_DEFAULT"]
-        )
+    assert exc.value.missing == ["VALUE1_NOT_SET"]
+    assert set(exc.value.optional) == {"VALUE3_NOT_SET_NOT_REQUIRED", "VALUE2_NOT_SET_WITH_DEFAULT"}
 
 
 def test_main_import_valid_json_checkenv_succeeds_and_continues_no_output(init_env, capsys):
@@ -137,12 +154,27 @@ def test_apply_spec_before_load_raises_runtime_error():
         instance.apply_spec()
 
 
-def test_all_env_names_set_valid1(init_env, monkeypatch):
-    monkeypatch.setenv("VALUE1", "value1")
-    monkeypatch.setenv("VALUE2", "value2")
-    monkeypatch.setenv("VALUE3", "value3")
-    monkeypatch.setenv("VALUE4", "value4")
-    monkeypatch.setenv("VALUE5", "value5")
+def test_print_before_load_raises_runtime_error():
+    with pytest.raises(RuntimeError, match="before loading"):
+        CheckEnv().print_results(["PORT"], EnvCheckResults.MISSING)
+
+
+def test_failed_reload_discards_previous_spec(init_env, tmp_path):
+    config = tmp_path / "env.json"
+    config.write_text('{"PORT": true}')
+    instance = CheckEnv(str(config))
+    instance.load_spec_file()
+    instance.apply_spec()
+    config.write_text("{")
+    with pytest.raises(json.JSONDecodeError):
+        instance.load_spec_file()
+    assert instance.missing == []
+    with pytest.raises(RuntimeError, match="before loading"):
+        instance.apply_spec()
+
+
+def test_all_env_names_set_valid1(init_env):
+    os.environ.update({f"VALUE{i}": f"value{i}" for i in range(1, 6)})
 
     instance = CheckEnv(env_filename=os.path.join(dir_path, "fixtures/valid1.json"))
     instance.load_spec_file()
@@ -154,32 +186,29 @@ def test_all_env_names_set_valid1(init_env, monkeypatch):
     assert not instance.check_failed
 
 
-def test_mandatory_value_not_set_valid2(init_env, monkeypatch):
-    instance = CheckEnv(env_filename=os.path.join(dir_path, "fixtures/valid2.json"))
-    instance.load_spec_file()
-    instance.apply_spec()
-    assert instance.missing == ["VALUE1_NOT_SET"]
-    assert {"VALUE3_NOT_SET_NOT_REQUIRED", "VALUE2_NOT_SET_WITH_DEFAULT"} == set(instance.optional)
-
-
-def test_default_mandatory_value_set(init_env):
-    instance = CheckEnv(env_filename=os.path.join(dir_path, "fixtures/valid2.json"))
-    instance.load_spec_file()
-    instance.apply_spec()
-    assert os.getenv("VALUE2_NOT_SET_WITH_DEFAULT") == "3000"
-
-
-def test_ensure_check_failed(init_env):
-    instance = CheckEnv(env_filename=os.path.join(dir_path, "fixtures/valid2.json"))
+def test_reapply_checks_current_environment(init_env):
+    instance = CheckEnv(os.path.join(dir_path, "fixtures/valid2.json"))
     instance.load_spec_file()
     instance.apply_spec()
     assert instance.check_failed
+    assert instance.missing == ["VALUE1_NOT_SET"]
+    assert set(instance.optional) == {"VALUE3_NOT_SET_NOT_REQUIRED", "VALUE2_NOT_SET_WITH_DEFAULT"}
+    assert os.getenv("VALUE2_NOT_SET_WITH_DEFAULT") == "3000"
+
+    instance.apply_spec()
+    assert instance.missing == ["VALUE1_NOT_SET"]
+    assert instance.optional == ["VALUE3_NOT_SET_NOT_REQUIRED"]
+
+    os.environ.update(VALUE1_NOT_SET="provided", VALUE3_NOT_SET_NOT_REQUIRED="provided")
+    instance.apply_spec()
+    assert not instance.check_failed
+    assert instance.optional == []
 
 
-def test_empty_environment_variable_counts_as_set(init_env, monkeypatch, tmp_path):
+def test_empty_environment_variable_counts_as_set(init_env, tmp_path):
     env_file = tmp_path / "env.json"
     env_file.write_text(json.dumps({"VALUE_EMPTY": True}))
-    monkeypatch.setenv("VALUE_EMPTY", "")
+    os.environ["VALUE_EMPTY"] = ""
 
     instance = CheckEnv(env_filename=str(env_file))
     instance.load_spec_file()
