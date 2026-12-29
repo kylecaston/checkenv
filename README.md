@@ -12,7 +12,11 @@
 [![Typing: typed](https://img.shields.io/badge/typing-typed-2f80ed?style=flat-square)](https://typing.python.org/en/latest/spec/distributing.html)
 [![Maintenance](https://img.shields.io/badge/maintenance-active-brightgreen?style=flat-square)](https://github.com/kylecaston/checkenv)
 
-`checkenv` checks your application's [environment variables](https://12factor.net/config) at startup, applies defaults, and reports what's missing. Inspired by the [npm package](https://www.npmjs.com/package/checkenv).
+A modern best-practice is to [store your application's configuration in environmental variables](http://12factor.net/config).  This allows you to keep all config data outside of your repository, and store it in a standard, system-agnostic location.  Modern build/deploy/development tools make it easier to manage these variables per-host, but they're still often undocumented, and can lead to bugs when missing.
+
+This module lets you define all the environmental variables your application relies on in an `env.json` file.  It then provides a method to check for these variables at application launch, and print a help screen if any are missing.
+
+Inspired from the popular npm package, [checkenv](https://www.npmjs.com/package/checkenv).
 
 `checkenv` 2.x requires Python 3.11 or newer. For older interpreters, pin `checkenv<2`. CircleCI tests Python 3.11 through 3.15 and publishes `vX.Y.Z` tags to PyPI after all tests pass.
 
