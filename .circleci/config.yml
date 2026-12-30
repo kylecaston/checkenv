@@ -1,15 +1,12 @@
 version: 2.1
 
-executors:
-  python:
+jobs:
+  build-and-test:
     parameters:
       version:
         type: string
     docker:
       - image: cimg/python:<< parameters.version >>
-
-commands:
-  checkout-public-repo:
     steps:
       - run:
           name: Checkout code
@@ -17,23 +14,8 @@ commands:
             set -eu
             git init .
             git remote add origin https://github.com/kylecaston/checkenv.git
-            if [ -n "${CIRCLE_TAG:-}" ]; then
-              git fetch --depth=1 origin "refs/tags/${CIRCLE_TAG}"
-            else
-              git fetch --depth=1 origin "refs/heads/${CIRCLE_BRANCH}"
-            fi
-            git checkout --detach FETCH_HEAD
-
-jobs:
-  build-and-test:
-    parameters:
-      version:
-        type: string
-    executor:
-      name: python
-      version: << parameters.version >>
-    steps:
-      - checkout-public-repo
+            git fetch --depth=1 origin "$CIRCLE_SHA1"
+            git checkout --detach "$CIRCLE_SHA1"
       - run:
           name: Install dependencies
           command: |
@@ -53,66 +35,62 @@ jobs:
           command: python -m build
       - run:
           name: Validate distributions
-          command: python -m twine check dist/*
-      - run:
-          name: Update coverage
-          command: |
-            if [ "<< parameters.version >>" = "3.13" ]; then
-              coveralls
-            else
-              echo "Skipping Coveralls upload for Python << parameters.version >>"
-            fi
+          command: python -m twine check --strict dist/*
+      - when:
+          condition:
+            equal: ["3.13", << parameters.version >>]
+          steps:
+            - run:
+                name: Update coverage
+                command: |
+                  if [ -n "${COVERALLS_REPO_TOKEN:-}" ]; then
+                    coveralls
+                  else
+                    echo "Skipping Coveralls upload without a project COVERALLS_REPO_TOKEN"
+                  fi
+            - when:
+                condition: << pipeline.git.tag >>
+                steps:
+                  - persist_to_workspace:
+                      root: .
+                      paths: [dist]
       - store_artifacts:
           path: dist
 
   publish-to-pypi:
-    parameters:
-      version:
-        type: string
-    executor:
-      name: python
-      version: << parameters.version >>
+    docker:
+      - image: cimg/python:3.13
     environment:
       TWINE_USERNAME: __token__
       TWINE_NON_INTERACTIVE: "1"
     steps:
-      - checkout-public-repo
+      - attach_workspace:
+          at: .
       - run:
           name: Install packaging tools
-          command: python -m pip install --upgrade pip build twine
-      - run:
-          name: Build distributions
-          command: python -m build
-      - run:
-          name: Validate distributions
-          command: python -m twine check dist/*
+          command: python -m pip install --upgrade pip twine
       - run:
           name: Publish distributions to PyPI
-          command: python -m twine upload dist/*
-      - store_artifacts:
-          path: dist
+          command: |
+            version="${CIRCLE_TAG#v}"
+            python -m twine upload "dist/checkenv-$version.tar.gz" "dist/checkenv-$version-py3-none-any.whl"
 
 workflows:
   main:
     jobs:
       - build-and-test:
-          context: checkenv
           matrix:
             parameters:
-              version: ["3.11", "3.12", "3.13", "3.14"]
+              version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
           filters:
             tags:
               only: /.*/
       - publish-to-pypi:
           context: checkenv
-          version: "3.13"
           requires:
-            - build-and-test-3.11
-            - build-and-test-3.12
-            - build-and-test-3.13
-            - build-and-test-3.14
+            - build-and-test
           filters:
             tags:
-              only: /^v[0-9]+(\.[0-9]+){2}.*$/
+              only: /^v[0-9]+(\.[0-9]+){2}$/
             branches:
               ignore: /.*/
